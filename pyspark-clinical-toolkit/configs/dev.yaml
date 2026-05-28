@@ -1,0 +1,7 @@
+source_adam_path: /tmp/clinical_data/adam
+source_sdtm_path: /tmp/clinical_data/sdtm
+output_path: /tmp/clinical_output
+spark_master: "local[*]"
+spark_driver_memory: "4g"
+spark_executor_memory: "4g"
+log_level: INFO
