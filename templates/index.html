@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clinical Trial Data Explorer</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f7fa; color: #333; }
+        header { background: #1a365d; color: white; padding: 1rem 2rem; }
+        header h1 { font-size: 1.5rem; }
+        header p { font-size: 0.9rem; opacity: 0.8; margin-top: 0.25rem; }
+        .container { max-width: 1400px; margin: 0 auto; padding: 1rem 2rem; }
+
+        .tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+        .tab { padding: 0.5rem 1.5rem; border: none; background: #e2e8f0; cursor: pointer; border-radius: 6px 6px 0 0; font-size: 0.95rem; }
+        .tab.active { background: white; font-weight: 600; }
+
+        .card { background: white; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: 1.5rem; margin-bottom: 1rem; }
+        .card h2 { font-size: 1.1rem; margin-bottom: 1rem; color: #1a365d; }
+
+        .library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }
+        .dataset-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem; cursor: pointer; transition: all 0.2s; }
+        .dataset-card:hover { border-color: #3182ce; box-shadow: 0 2px 8px rgba(49,130,206,0.15); }
+        .dataset-card h3 { font-size: 1rem; color: #2d3748; margin-bottom: 0.5rem; text-transform: uppercase; }
+        .dataset-card .meta { font-size: 0.85rem; color: #718096; }
+
+        table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+        th { background: #edf2f7; text-align: left; padding: 0.5rem; border: 1px solid #e2e8f0; font-weight: 600; white-space: nowrap; }
+        td { padding: 0.5rem; border: 1px solid #e2e8f0; white-space: nowrap; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+        .table-wrap { overflow-x: auto; max-height: 500px; overflow-y: auto; }
+
+        .compare-result { margin-top: 1rem; }
+        .compare-result .stat { display: inline-block; margin-right: 2rem; margin-bottom: 0.5rem; }
+        .compare-result .stat span { font-weight: 600; color: #1a365d; }
+        .var-list { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.5rem; }
+        .var-tag { background: #edf2f7; padding: 0.15rem 0.5rem; border-radius: 3px; font-size: 0.8rem; font-family: monospace; }
+        .var-tag.added { background: #c6f6d5; color: #22543d; }
+        .var-tag.removed { background: #fed7d7; color: #742a2a; }
+
+        .breadcrumb { font-size: 0.9rem; color: #718096; margin-bottom: 1rem; }
+        .breadcrumb a { color: #3182ce; text-decoration: none; cursor: pointer; }
+        .back-btn { background: #3182ce; color: white; border: none; padding: 0.4rem 1rem; border-radius: 4px; cursor: pointer; font-size: 0.85rem; margin-bottom: 1rem; }
+
+        #loading { text-align: center; padding: 2rem; color: #718096; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Clinical Trial Data Explorer</h1>
+        <p>SAS Consulting &mdash; ADaM &amp; SDTM Dataset Browser</p>
+    </header>
+    <div class="container">
+        <div class="tabs">
+            <button class="tab active" onclick="showTab('browse')">Browse Datasets</button>
+            <button class="tab" onclick="showTab('compare')">Compare (ADaM vs Modified)</button>
+        </div>
+        <div id="browse-tab">
+            <div id="library-view"></div>
+            <div id="dataset-view" style="display:none"></div>
+        </div>
+        <div id="compare-tab" style="display:none">
+            <div class="card">
+                <h2>Dataset Comparison: ADaM Base vs. Modified</h2>
+                <p style="margin-bottom:1rem;color:#718096">Select a dataset to compare variable and observation differences (replicates SAS %compvars/%compare macros).</p>
+                <div id="compare-datasets"></div>
+                <div id="compare-result"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    let libraries = {};
+
+    async function init() {
+        const resp = await fetch('/api/libraries');
+        libraries = await resp.json();
+        renderLibraries();
+        renderCompareOptions();
+    }
+
+    function showTab(tab) {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        event.target.classList.add('active');
+        document.getElementById('browse-tab').style.display = tab === 'browse' ? '' : 'none';
+        document.getElementById('compare-tab').style.display = tab === 'compare' ? '' : 'none';
+    }
+
+    function renderLibraries() {
+        let html = '';
+        for (const [lib, datasets] of Object.entries(libraries)) {
+            html += `<div class="card"><h2>Library: ${lib.toUpperCase()}</h2><div class="library-grid">`;
+            for (const ds of datasets) {
+                html += `<div class="dataset-card" onclick="loadDataset('${lib}','${ds.name}')">
+                    <h3>${ds.name}</h3>
+                    <div class="meta">${ds.num_obs} observations &middot; ${ds.num_vars} variables</div>
+                </div>`;
+            }
+            html += '</div></div>';
+        }
+        document.getElementById('library-view').innerHTML = html;
+    }
+
+    async function loadDataset(lib, name) {
+        document.getElementById('library-view').style.display = 'none';
+        const view = document.getElementById('dataset-view');
+        view.style.display = '';
+        view.innerHTML = '<div id="loading">Loading dataset...</div>';
+
+        const resp = await fetch(`/api/dataset/${lib}/${name}`);
+        const data = await resp.json();
+
+        let html = `<button class="back-btn" onclick="backToLibraries()">&#8592; Back to Libraries</button>`;
+        html += `<div class="card"><h2>${lib.toUpperCase()}.${name.toUpperCase()}</h2>`;
+        html += `<p style="margin-bottom:1rem;color:#718096">Showing ${data.showing} of ${data.num_obs} observations &middot; ${data.num_vars} variables</p>`;
+        html += '<div class="table-wrap"><table><thead><tr>';
+        for (const col of data.columns) {
+            const label = col.label ? ` title="${col.label}"` : '';
+            html += `<th${label}>${col.name}</th>`;
+        }
+        html += '</tr></thead><tbody>';
+        for (const row of data.data) {
+            html += '<tr>' + row.map(v => `<td>${v}</td>`).join('') + '</tr>';
+        }
+        html += '</tbody></table></div></div>';
+        view.innerHTML = html;
+    }
+
+    function backToLibraries() {
+        document.getElementById('library-view').style.display = '';
+        document.getElementById('dataset-view').style.display = 'none';
+    }
+
+    function renderCompareOptions() {
+        const adamDs = libraries['adam'] || [];
+        const modDs = libraries['adam_mod'] || [];
+        const modNames = new Set(modDs.map(d => d.name));
+        const comparable = adamDs.filter(d => modNames.has(d.name));
+
+        let html = '<div class="library-grid">';
+        for (const ds of comparable) {
+            html += `<div class="dataset-card" onclick="compareDataset('${ds.name}')">
+                <h3>${ds.name}</h3>
+                <div class="meta">Click to compare</div>
+            </div>`;
+        }
+        html += '</div>';
+        document.getElementById('compare-datasets').innerHTML = html;
+    }
+
+    async function compareDataset(name) {
+        const el = document.getElementById('compare-result');
+        el.innerHTML = '<div id="loading">Comparing...</div>';
+
+        const resp = await fetch(`/api/compare/${name}`);
+        const data = await resp.json();
+
+        let html = `<div class="compare-result card">
+            <h2>Comparison: ${name.toUpperCase()}</h2>
+            <div>
+                <div class="stat">Base observations: <span>${data.base_obs}</span></div>
+                <div class="stat">Modified observations: <span>${data.mod_obs}</span></div>
+                <div class="stat">Base variables: <span>${data.base_vars}</span></div>
+                <div class="stat">Modified variables: <span>${data.mod_vars}</span></div>
+            </div>`;
+
+        if (data.vars_only_in_base.length > 0) {
+            html += '<h3 style="margin-top:1rem;font-size:0.95rem">Variables only in Base:</h3><div class="var-list">';
+            data.vars_only_in_base.forEach(v => html += `<span class="var-tag removed">${v}</span>`);
+            html += '</div>';
+        }
+        if (data.vars_only_in_mod.length > 0) {
+            html += '<h3 style="margin-top:1rem;font-size:0.95rem">Variables only in Modified:</h3><div class="var-list">';
+            data.vars_only_in_mod.forEach(v => html += `<span class="var-tag added">${v}</span>`);
+            html += '</div>';
+        }
+        html += '<h3 style="margin-top:1rem;font-size:0.95rem">Variables in both:</h3><div class="var-list">';
+        data.vars_in_both.forEach(v => html += `<span class="var-tag">${v}</span>`);
+        html += '</div></div>';
+
+        el.innerHTML = html;
+    }
+
+    init();
+    </script>
+</body>
+</html>
