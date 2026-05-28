@@ -1,0 +1,7 @@
+source_adam_path: /tmp/test_clinical_data/adam
+source_sdtm_path: /tmp/test_clinical_data/sdtm
+output_path: /tmp/test_clinical_output
+spark_master: "local[2]"
+spark_driver_memory: "2g"
+spark_executor_memory: "2g"
+log_level: DEBUG
